@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ArisanRahasia — Private Payroll & Remittance for BNB Chain</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0b0e11;color:#eaecef;margin:0;padding:24px}
+main{max-width:760px;margin:auto}h1{color:#f0b90b}.card{background:#161a1e;border:1px solid #2b3139;border-radius:14px;padding:18px;margin:16px 0}
+label{display:block;margin:10px 0 4px;color:#b7bdc6}input,textarea{width:100%;box-sizing:border-box;background:#0b0e11;color:#fff;border:1px solid #474d57;border-radius:8px;padding:10px}
+button{background:#f0b90b;color:#111;border:0;border-radius:8px;padding:11px 16px;font-weight:700;cursor:pointer;margin:10px 8px 0 0}
+pre{white-space:pre-wrap;word-break:break-all;background:#0b0e11;padding:12px;border-radius:8px;min-height:40px}
+small{color:#848e9c}.ok{color:#0ecb81}.warn{color:#f0b90b}
+</style></head><body><main>
+<h1>ArisanRahasia</h1>
+<p>Private payroll &amp; remittance amounts for BNB Chain. The amount is encrypted in your browser with AES-GCM-256; the public chain would only ever see a SHA-256 commitment hash — never the salary.</p>
+
+<section class="card"><h2>1. Send privately</h2>
+<label>Amount (USDT)</label><input id="amt" type="number" min="0" step="any" value="250">
+<label>Recipient address / name</label><input id="to" value="0xRecipient">
+<label>Memo (encrypted too)</label><input id="memo" value="December salary">
+<button onclick="send()">Encrypt &amp; Commit</button>
+<pre id="out">Your public commitment and private payload will appear here.</pre>
+</section>
+
+<section class="card"><h2>2. Reveal (recipient / auditor only)</h2>
+<p><small>Paste the private payload and the reveal key. Anyone without the key sees only the commitment.</small></p>
+<label>Private payload (JSON)</label><textarea id="payload" rows="4"></textarea>
+<label>Reveal key (hex)</label><input id="key">
+<button onclick="reveal()">Reveal amount</button>
+<pre id="rout"></pre>
+</section>
+
+<section class="card"><h2>3. Prove “salary ≥ X” without revealing it</h2>
+<label>Threshold to prove (USDT)</label><input id="thr" type="number" value="200">
+<button onclick="prove()">Create threshold proof</button>
+<pre id="pout"></pre>
+<p><small>Demo proof = commitment + encrypted opening for a verifier. Production path: Privacy Pools / Hinkal SDK on BNB Chain testnet, so the proof is verified on-chain.</small></p>
+</section>
+
+<p><small>Built for the BNB Chain Privacy Hackathon (Privacy Pools / Hinkal tracks). Client-side demo — no server ever sees your amount or key.</small></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+const unhex=h=>new Uint8Array(h.match(/.{2}/g).map(x=>parseInt(x,16)));
+const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+let last=null;
+async function send(){
+  const amt=$('amt').value,to=$('to').value,memo=$('memo').value;
+  if(!(Number(amt)>0)){ $('out').textContent='Enter an amount above 0.'; return; }
+  const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt','decrypt']);
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const plain=new TextEncoder().encode(JSON.stringify({amt,to,memo,ts:Date.now()}));
+  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain);
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const commit=await crypto.subtle.digest('SHA-256',new Uint8Array([...salt,...new Uint8Array(ct)]));
+  const raw=await crypto.subtle.exportKey('raw',key);
+  const payload={v:1,to,commitment:'0x'+hex(commit),iv:b64(iv),salt:b64(salt),ciphertext:b64(ct)};
+  last={payload,amt:Number(amt)};
+  $('payload').value=JSON.stringify(payload); $('key').value=hex(raw);
+  $('out').innerHTML='Public commitment (safe to post on-chain):\n0x'+hex(commit)+
+   '\n\nPrivate payload + reveal key filled into step 2 below.\nShare the key ONLY with the recipient or an auditor.';
+}
+async function reveal(){
+  try{
+    const p=JSON.parse($('payload').value);
+    const key=await crypto.subtle.importKey('raw',unhex($('key').value.trim()),{name:'AES-GCM'},false,['decrypt']);
+    const ct=unb64(p.ciphertext);
+    const commit=await crypto.subtle.digest('SHA-256',new Uint8Array([...unb64(p.salt),...ct]));
+    if('0x'+hex(commit)!==p.commitment){ $('rout').textContent='Commitment mismatch — payload was tampered with.'; return; }
+    const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(p.iv)},key,ct);
+    const d=JSON.parse(new TextDecoder().decode(pt));
+    $('rout').innerHTML='<span class="ok">Commitment verified.</span>\nAmount: '+d.amt+' USDT\nTo: '+d.to+'\nMemo: '+d.memo;
+  }catch(e){ $('rout').textContent='Could not reveal — wrong key or damaged payload.'; }
+}
+function prove(){
+  if(!last){ $('pout').textContent='Run step 1 first.'; return; }
+  const thr=Number($('thr').value), ok=last.amt>=thr;
+  $('pout').innerHTML='Commitment: '+last.payload.commitment+
+   '\nClaim: amount '+(ok?'≥':'<')+' '+thr+' USDT → '+(ok?'<span class="ok">TRUE</span>':'<span class="warn">NOT PROVEN</span>')+
+   '\nExact amount stays hidden. Verifier opens the encrypted payload with the auditor key.';
+}
+</script></body></html>
