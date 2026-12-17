@@ -1,28 +1,56 @@
-# ArisanRahasia — Private Payroll & Remittance for BNB Chain
+# ArisanRahasia — Private Payroll & Remittance with Selective Disclosure
 
-**BNB Chain Privacy Hackathon** · Tracks: Privacy Pools / Hinkal · Submission deadline 16 Jan 2027 06:59 WIB (15 Jan 2027 23:59 UTC)
+> Your salary should not be public forever.
 
-**Live demo:** https://herman-234.github.io/arisanrahasia-bnb-privacy/
+ArisanRahasia encrypts payroll and remittance amounts **in the sender's browser**.
+The public chain only ever sees a **commitment hash**. Only the recipient — or an
+auditor the sender chooses — can reveal the amount with a key. A worker can also
+prove *"my salary is at least X"* to a bank **without revealing the exact number**.
 
-## The problem
-Indonesian migrant workers and small employers who pay wages or send remittances on-chain expose the exact salary amount to everyone, forever. A public salary history is a safety and bargaining-power risk.
+Built for the **BNB Chain Privacy Hackathon** (Hinkal track: private transaction
+flows — payroll, treasury, selective disclosure; Privacy Pools track: private
+payments and remittances).
 
-## The solution
-ArisanRahasia encrypts the amount **client-side** (WebCrypto AES-GCM-256) before anything leaves the browser:
+- Demo: https://herman-234.github.io/arisanrahasia-bnb-privacy/
+- Code: https://github.com/Herman-234/arisanrahasia-bnb-privacy
 
-1. **Encrypt & commit** — amount + memo are encrypted; a salted SHA-256 commitment hash is the only thing meant for the public chain.
-2. **Reveal selectively** — only the recipient, or an auditor the sender chooses, holds the reveal key and can open the amount. The commitment is re-verified on reveal, so a tampered payload is detected.
-3. **Prove a threshold** — prove "salary ≥ X" to a bank or landlord without revealing the exact pay.
+## What stays private, who can see, how rules are verified
+| Question | Answer |
+|---|---|
+| What is private? | The amount. AES-GCM-256 encryption happens client-side; plaintext never leaves the browser. |
+| What is public? | A SHA-256 commitment hash — safe to post on-chain or anywhere. |
+| Who can reveal? | Only the holder of the reveal key (recipient or chosen auditor). |
+| How is tampering caught? | Reveal re-verifies the commitment; a modified payload fails verification. |
+| Threshold proof | "Salary ≥ X" is proven without exposing the exact figure. |
 
-No server ever sees the amount or the key. This repository is a working static demo of that flow.
+## Architecture
+```
+Sender browser ──encrypt(AES-GCM)──▶ payload + commitment hash ──▶ public (BNB Chain)
+Recipient/auditor ──payload + reveal key──▶ verify commitment ──▶ amount
+```
+- Client-side only demo: no server, no custody, no account.
+- Integration adapter for the official Hinkal SDK (`@hinkal/common`,
+  `prepareEthersHinkal`) is prepared in `hinkal-adapter.js`, mapping:
+  salary-in = Public→Private, payout = Private→Private, audit = selective disclosure.
 
-## Run it
-Open `index.html` in any modern browser, or use the live demo above. No build step, no dependencies.
+## Honest limitations (verified 17 Dec 2026)
+- Hinkal docs list BNB Chain (chainId 56, mainnet) as Live; no BNB testnet is
+  listed as live. This project runs free/testnet-only, so the SDK transaction
+  path is prepared but **not activated on mainnet** and no contract addresses
+  are invented.
+- Privacy Pools v2 SDK is not yet public (early access; Sepolia quickstart),
+  and no official BNB-testnet Privacy Pools deployment was verified.
+- The commitment scheme here is a transparent, auditable demo construction —
+  not a substitute for the audited ZK systems above.
 
-## Roadmap to production
-- Wire the commitment + encrypted payload into the Privacy Pools / Hinkal SDK on BNB Chain testnet so commitments and threshold proofs verify on-chain.
-- Recipient public-key wrapping of the reveal key (no manual key sharing).
-- Payroll batch mode: one commitment per employee, one auditor key per company.
+## Why Indonesia, why arisan
+Arisan is Indonesia's rotating savings circle: community money that must be
+transparent to the group, yet nobody's exact income should be public forever.
+Migrant-worker remittances have the same shape. ArisanRahasia is that social
+contract, enforced by cryptography instead of trust alone.
 
-## Honest status
-Working client-side prototype (encrypt → commit → reveal → threshold claim), built 17 Dec 2026. On-chain SDK integration is the next step before final submission; nothing here custodies funds.
+## Roadmap
+1. Activate Hinkal SDK path the moment an official BNB testnet (or a funded
+   mainnet decision) exists.
+2. On-chain commitment registry contract on BNB testnet.
+3. Recipient mobile view + auditor dashboard.
